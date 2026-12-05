@@ -124,17 +124,34 @@ export function PluginCard({ plugin, disabled, onRestartNeeded, onMouseEnter, on
             className={cl("source")}
         />
     ) : isSnxcordPlugin ? (
-        <img
-            src="https://raw.githubusercontent.com/snx/Snxcord/refs/heads/main/browser/icon.png"
-            alt="Snxcord"
-            title="Snxcord Plugin"
-            style={{
-                width: "20px",
-                height: "20px",
-                marginLeft: "8px",
-                borderRadius: "2px"
-            }}
-        />
+        <svg
+            width="22"
+            height="22"
+            viewBox="0 0 128 96"
+            aria-label="Snxcord Plugin"
+            style={{ marginLeft: "8px" }}
+        >
+            <defs>
+                <linearGradient id="snx-logo-red" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stopColor="#ff5a5a" />
+                    <stop offset="0.55" stopColor="#e01010" />
+                    <stop offset="1" stopColor="#8f0000" />
+                </linearGradient>
+            </defs>
+            <text
+                x="64" y="72"
+                textAnchor="middle"
+                fontFamily="Impact, 'Arial Black', sans-serif"
+                fontStyle="italic"
+                fontWeight="900"
+                fontSize="60"
+                fill="url(#snx-logo-red)"
+                stroke="#1a0000"
+                strokeWidth="5"
+                paintOrder="stroke"
+                letterSpacing="-2"
+            >SNX</text>
+        </svg>
     ) : isUserplugin ? (
         <img
             src="https://equicord.org/assets/icons/userplugin.png"

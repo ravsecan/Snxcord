@@ -1524,6 +1524,7 @@ export const EquicordDevs = Object.freeze({
 export const SNXCORD_OWNERS: readonly { name: string; id: string; }[] = Object.freeze([
     { name: "Ravse", id: "1566387153401942076" },
     { name: "North", id: "376097269797093377" },
+    { name: "Broken", id: "" },
 ]);
 
 /**
@@ -1564,6 +1565,10 @@ export const SnxcordDevs = Object.freeze({
     rot: {
         name: "rot",
         id: 1021210809164111932n
+    },
+    broken: {
+        name: "Broken",
+        id: 1562569792353869990n
     },
 } satisfies Record<string, Dev>);
 

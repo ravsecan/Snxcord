@@ -27,6 +27,24 @@ export function StockPluginsCard({ totalStockPlugins, enabledStockPlugins }) {
     );
 }
 
+export function SnxcordPluginsCard({ totalSnxcordPlugins, enabledSnxcordPlugins }) {
+    return (
+        <div className="vc-plugin-stats vc-stockplugins-stats-card">
+            <div className="vc-plugin-stats-card-container">
+                <div className="vc-plugin-stats-card-section">
+                    <BaseText size="md" weight="semibold">Enabled Snxcord</BaseText>
+                    <BaseText size="xl" weight="bold">{enabledSnxcordPlugins}</BaseText>
+                </div>
+                <div className="vc-plugin-stats-card-divider"></div>
+                <div className="vc-plugin-stats-card-section">
+                    <BaseText size="md" weight="semibold">Total Snxcord</BaseText>
+                    <BaseText size="xl" weight="bold">{totalSnxcordPlugins}</BaseText>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 export function UserPluginsCard({ totalUserPlugins, enabledUserPlugins }) {
     if (totalUserPlugins === 0)
         return (

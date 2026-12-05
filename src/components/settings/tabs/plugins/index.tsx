@@ -45,7 +45,7 @@ import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
 import { PluginCard } from "./PluginCard";
 import { openWarningModal } from "./PluginModal";
-import { StockPluginsCard, UserPluginsCard } from "./PluginStatCards";
+import { SnxcordPluginsCard, StockPluginsCard, UserPluginsCard } from "./PluginStatCards";
 import { UIElementsButton } from "./UIElements";
 
 export const cl = classNameFactory("vc-plugins-");
@@ -362,17 +362,21 @@ export default function PluginSettings() {
     }
 
     // Code directly taken from supportHelper.tsx
-    const { totalStockPlugins, totalUserPlugins, enabledStockPlugins, enabledUserPlugins, enabledPlugins } = useMemo(() => {
+    const { totalStockPlugins, totalUserPlugins, totalSnxcordPlugins, enabledStockPlugins, enabledUserPlugins, enabledSnxcordPlugins, enabledPlugins } = useMemo(() => {
         const isApiPlugin = (plugin: string) => plugin.endsWith("API") || Plugins[plugin].required;
 
         const totalPlugins = Object.keys(Plugins).filter(p => !isApiPlugin(p));
         const enabledPlugins = Object.keys(Plugins).filter(p => isPluginEnabled(p) && !isApiPlugin(p));
 
-        const totalStockPlugins = totalPlugins.filter(p => !PluginMeta[p].userPlugin && !Plugins[p].hidden).length;
+        const isSnx = (p: string) => PluginMeta[p]?.folderName?.startsWith("src/snxcordplugins/") ?? false;
+
+        const totalStockPlugins = totalPlugins.filter(p => !PluginMeta[p].userPlugin && !Plugins[p].hidden && !isSnx(p)).length;
         const totalUserPlugins = totalPlugins.filter(p => PluginMeta[p].userPlugin).length;
-        const enabledStockPlugins = enabledPlugins.filter(p => !PluginMeta[p].userPlugin).length;
+        const totalSnxcordPlugins = totalPlugins.filter(p => isSnx(p) && !Plugins[p].hidden).length;
+        const enabledStockPlugins = enabledPlugins.filter(p => !PluginMeta[p].userPlugin && !isSnx(p)).length;
         const enabledUserPlugins = enabledPlugins.filter(p => PluginMeta[p].userPlugin).length;
-        return { totalStockPlugins, totalUserPlugins, enabledStockPlugins, enabledUserPlugins, enabledPlugins };
+        const enabledSnxcordPlugins = enabledPlugins.filter(p => isSnx(p)).length;
+        return { totalStockPlugins, totalUserPlugins, totalSnxcordPlugins, enabledStockPlugins, enabledUserPlugins, enabledSnxcordPlugins, enabledPlugins };
     }, [settings.plugins]);
     const pluginsToLoad = Math.min(36, plugins.length);
     const [visibleCount, setVisibleCount] = React.useState(pluginsToLoad);
@@ -399,6 +403,10 @@ export default function PluginSettings() {
                 <StockPluginsCard
                     totalStockPlugins={totalStockPlugins}
                     enabledStockPlugins={enabledStockPlugins}
+                />
+                <SnxcordPluginsCard
+                    totalSnxcordPlugins={totalSnxcordPlugins}
+                    enabledSnxcordPlugins={enabledSnxcordPlugins}
                 />
                 <UserPluginsCard
                     totalUserPlugins={totalUserPlugins}

@@ -195,7 +195,7 @@ const DmCleanChatBarIcon: ChatBarButtonFactory = ({ channel, isMainChat }) => {
 };
 
 export default definePlugin({
-    name: "SnxDmTemizle",
+    name: "DmTemizle",
     description: "Bir DM'deki kendi tum mesajlarini topluca siler. Yazma kutusunun saginda (sadece DM'lerde) temizle butonu. Silme geri alinamaz; sadece senin mesajlarin silinir.",
     authors: [{ name: "North", id: 376097269797093377n }, { name: "Ravse", id: 1566387153401942076n }],
     dependencies: ["ChatInputButtonAPI"],
