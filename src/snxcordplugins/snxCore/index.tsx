@@ -26,9 +26,11 @@ import Plugins from "~plugins";
 
 import { emptyData, getData, getToken, getUnseenAnnouncements, isAllowedIcon, isDataRepoConfigured, loadData, logger, markAnnouncementsSeen, resolveBadgeIcon, saveData, setToken, type SnxAnnouncement, type SnxData } from "./data";
 import { BADGE_PRESETS, PRESET_ORDER } from "./presets";
+import ownerSquare from "file://owner-square.png?base64";
 import ownerWide from "file://owner-wide.png?base64";
 
 const OWNER_ICON = `data:image/png;base64,${ownerWide}`;
+const OWNER_ICON_SQUARE = `data:image/png;base64,${ownerSquare}`;
 const DEFAULT_BADGE_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23E6141B' d='M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6z'/%3E%3C/svg%3E";
 const REFRESH_MS = 30 * 60 * 1000;
 
@@ -39,10 +41,10 @@ const isCurrentUserOwner = () => isSnxcordOwner(UserStore.getCurrentUser()?.id);
 function OwnerIcon({ size = 16 }: { size?: number; }) {
     return (
         <img
-            src={OWNER_ICON}
+            src={OWNER_ICON_SQUARE}
             alt="Snxcord Owner"
             title="Snxcord Owner"
-            style={{ height: size, width: "auto", marginLeft: 4, verticalAlign: "middle", flexShrink: 0 }}
+            style={{ height: size, width: size, objectFit: "contain", marginLeft: 4, verticalAlign: "middle", flexShrink: 0 }}
             draggable={false}
         />
     );
@@ -505,9 +507,9 @@ export default definePlugin({
         }
     ],
 
-    renderMessageDecoration: ({ message }) => isSnxcordOwner(message?.author?.id) ? <OwnerIcon /> : null,
-    renderMemberListDecorator: ({ user }) => isSnxcordOwner(user?.id) ? <OwnerIcon /> : null,
-    renderNicknameIcon: ({ userId }) => isSnxcordOwner(userId) ? <OwnerIcon size={18} /> : null,
+    renderMessageDecoration: () => null,
+    renderMemberListDecorator: () => null,
+    renderNicknameIcon: () => null,
 
     flux: {
         CONNECTION_OPEN() {

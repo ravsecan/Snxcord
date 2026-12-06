@@ -1,183 +1,191 @@
 /*
- * Vencord, a Discord client mod
- * Copyright (c) 2025 Vendicated and contributors
+ * Snxcord, a Discord client mod
  * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Exporter — bir kanal/DM'in tum mesajlarini HTML olarak disa aktarir.
  */
 
-import { ChatBarButton } from "@api/ChatButtons";
+import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
-import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { saveFile } from "@utils/web";
 import { Message } from "@vencord/discord-types";
-import { ChannelStore, Constants, ContextMenuApi, Menu, React, RestAPI, Toasts } from "@webpack/common";
+import { ChannelStore, Modal, openModal, RestAPI, useState } from "@webpack/common";
+
+const logger = new Logger("Exporter");
 
 const settings = definePluginSettings({
-    includeImages: { type: OptionType.BOOLEAN, default: true, description: "Include image attachments" },
+    includeImages: { type: OptionType.BOOLEAN, default: true, description: "Resim eklerini dahil et" },
 });
 
-async function fetchAllMessages(channelId: string): Promise<Message[]> {
+async function fetchAllMessages(channelId: string, onProgress?: (n: number) => void): Promise<Message[]> {
     const result: Message[] = [] as any;
     let before: string | undefined = undefined;
-
     while (true) {
         const res = await RestAPI.get({
-            url: Constants.Endpoints.MESSAGES(channelId),
-            query: { limit: 100, ...(before ? { before } : {}) },
-            retries: 2
-        }).catch(() => null as any);
-
+            url: `/channels/${channelId}/messages`,
+            query: { limit: 100, ...(before ? { before } : {}) }
+        }).catch((e: any) => { logger.error("fetch batch", e); return null as any; });
         const batch = res?.body ?? [];
         if (!batch.length) break;
         result.push(...batch);
+        onProgress?.(result.length);
         before = batch[batch.length - 1].id;
         if (batch.length < 100) break;
     }
-
     return result.reverse();
 }
 
 function escapeHtml(s: string): string {
-    return s
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 }
 
-function renderHtml(channelId: string, messages: Message[]): string {
+function renderHtml(channelId: string, messages: Message[], includeImages: boolean): string {
     const channel = ChannelStore.getChannel(channelId);
     const title = channel?.name || "DM Export";
     const rows = messages.map((m: any) => {
         const time = new Date(m.timestamp).toLocaleString();
         const author = (m.author?.globalName || m.author?.username || "");
         const content = escapeHtml(m.content || "");
-        const attachments = (settings.store.includeImages ? (m.attachments || []) : [])
+        const attachments = (includeImages ? (m.attachments || []) : [])
             .map((a: any) => `<div class="att"><a href="${a.url}" target="_blank">${escapeHtml(a.filename || a.url)}</a>${a.content_type?.startsWith("image/") ? `<br/><img src="${a.url}" style="max-width:480px;max-height:360px"/>` : ""}</div>`)?.join("") || "";
-        return `<article class="msg">
-  <header class="meta">
-    <span class="author">${escapeHtml(author)}</span>
-    <time class="time" datetime="${escapeHtml(new Date(m.timestamp).toISOString())}">${escapeHtml(time)}</time>
-  </header>
-  <div class="body">${content}${attachments}</div>
-</article>`;
+        return `<article class="msg"><header class="meta"><span class="author">${escapeHtml(author)}</span><time class="time">${escapeHtml(time)}</time></header><div class="body">${content}${attachments}</div></article>`;
     }).join("");
-
-    return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(title)} · Chat Export</title>
-  <style>
-    :root{
-      --bg-primary:#0f1115;
-      --bg-elevated:#161a21;
-      --text-primary:#e6e8eb;
-      --text-muted:#a5acb8;
-      --accent:#5865f2;
-      --border:rgba(255,255,255,0.06);
-    }
-    @media (prefers-color-scheme: light){
-      :root{ --bg-primary:#f6f7f9; --bg-elevated:#ffffff; --text-primary:#0b0d12; --text-muted:#4b5563; --border:rgba(0,0,0,0.08); }
-    }
-    html,body{ height:100%; }
-    body{
-      margin:0;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji;
-      background: var(--bg-primary);
-      color: var(--text-primary);
-      line-height:1.5;
-    }
-    .container{ max-width: 980px; margin: 0 auto; padding: 24px; }
-    header.page{
-      display:flex; align-items:center; gap:12px; margin-bottom:16px; border-bottom:1px solid var(--border); padding-bottom:12px;
-    }
-    header.page h1{ font-size: 20px; margin: 0; }
-    header.page .badge{ padding:2px 8px; border-radius:999px; font-size:12px; color: var(--text-muted); background: var(--bg-elevated); border:1px solid var(--border); }
-    .messages{ display:flex; flex-direction:column; gap: 8px; background: var(--bg-elevated); border:1px solid var(--border); border-radius:12px; padding: 8px; }
-    .msg{ padding: 10px 12px; border-radius:10px; }
-    .msg:nth-child(odd){ background: color-mix(in oklab, var(--bg-primary) 80%, black); }
-    .meta{ display:flex; align-items: baseline; gap: 8px; color: var(--text-muted); margin-bottom: 4px; }
-    .author{ font-weight: 600; color: var(--text-primary); }
-    .time{ font-size: .82rem; }
-    .body{ white-space: pre-wrap; overflow-wrap: anywhere; }
-    .att{ margin-top:6px; }
-    .att a{ color: var(--accent); text-decoration: none; }
-    .att a:hover{ text-decoration: underline; }
-    img{ border-radius: 8px; max-width: 100%; height: auto; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
-    footer.page{ margin-top: 20px; color: var(--text-muted); font-size: 12px; text-align:center; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header class="page">
-      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16l-4-4h3V4h2v8h3l-4 4Zm-8 2h16v2H4v-2Z"/></svg>
-      <h1>${escapeHtml(title)}</h1>
-      <span class="badge">${escapeHtml(new Date().toLocaleString())}</span>
-    </header>
-    <section class="messages">
-      ${rows}
-    </section>
-    <footer class="page">Generated by Exporter</footer>
-  </div>
-</body>
-</html>`;
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>${escapeHtml(title)} - Chat Export</title>
+<style>:root{--bg:#0f1115;--card:#161a21;--txt:#e6e8eb;--muted:#a5acb8;--accent:#5865f2;--bd:rgba(255,255,255,.06);}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--txt);line-height:1.5;}
+.container{max-width:980px;margin:0 auto;padding:24px;}
+header.page{display:flex;align-items:center;gap:12px;margin-bottom:16px;border-bottom:1px solid var(--bd);padding-bottom:12px;}
+header.page h1{font-size:20px;margin:0;}
+.messages{display:flex;flex-direction:column;gap:8px;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:8px;}
+.msg{padding:10px 12px;border-radius:10px;}.msg:nth-child(odd){background:rgba(0,0,0,.2);}
+.meta{display:flex;gap:8px;color:var(--muted);margin-bottom:4px;align-items:baseline;}
+.author{font-weight:600;color:var(--txt);}.time{font-size:.82rem;}
+.body{white-space:pre-wrap;overflow-wrap:anywhere;}.att{margin-top:6px;}.att a{color:var(--accent);text-decoration:none;}
+img{border-radius:8px;max-width:100%;height:auto;}footer.page{margin-top:20px;color:var(--muted);font-size:12px;text-align:center;}</style></head>
+<body><div class="container"><header class="page"><h1>${escapeHtml(title)}</h1><span style="color:var(--muted);font-size:12px">${escapeHtml(new Date().toLocaleString())} - ${messages.length} mesaj</span></header>
+<section class="messages">${rows}</section><footer class="page">Generated by Snxcord Exporter</footer></div></body></html>`;
 }
 
-async function exportChannel(channelId: string) {
-    Toasts.show({ id: Toasts.genId(), type: Toasts.Type.MESSAGE, message: "Exporting..." });
-    const messages = await fetchAllMessages(channelId);
-    const html = renderHtml(channelId, messages as any);
+const CSS = `
+.snxe{ padding:20px; width:420px; max-width:100%; box-sizing:border-box; color:#e7e9ec; font-size:14px;
+  font-family:'gg sans',system-ui,-apple-system,sans-serif; animation:snxe-in .24s cubic-bezier(.2,.8,.2,1); }
+.snxe *{ box-sizing:border-box; }
+@keyframes snxe-in{ from{opacity:0;transform:translateY(10px) scale(.985);} to{opacity:1;transform:none;} }
+@keyframes snxe-flow{ to{ background-position:200% 0; } }
+@keyframes snxe-spin{ to{ transform:rotate(360deg); } }
+.snxe-hero{ display:flex; align-items:center; gap:13px; }
+.snxe-badge{ width:46px; height:46px; border-radius:14px; display:grid; place-items:center; color:#fff; font-size:22px;
+  background:linear-gradient(135deg,#5865f2,#00a8fc); box-shadow:0 6px 20px rgba(88,101,242,.45); flex:0 0 auto; }
+.snxe-title{ font-size:18px; font-weight:900; line-height:1.05;
+  background:linear-gradient(120deg,#fff,#b9c0ff 60%,#8ad7ff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.snxe-sub{ font-size:12px; color:#9aa0aa; margin-top:3px; }
+.snxe-accent{ height:3px; border-radius:3px; margin:14px 0; background:linear-gradient(90deg,#5865f2,#00a8fc,#5865f2);
+  background-size:200% 100%; animation:snxe-flow 4s linear infinite; opacity:.9; }
+.snxe-chk{ display:flex; align-items:center; gap:9px; margin:4px 0 14px; font-size:13px; color:#c4c9d0; cursor:pointer; user-select:none; }
+.snxe-chk input{ accent-color:#5865f2; width:16px; height:16px; }
+.snxe-status{ display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:11px; background:#15161a;
+  border:1px solid #2a2c31; font-size:13px; word-break:break-all; min-height:46px; }
+.snxe-dot{ width:10px; height:10px; border-radius:50%; flex:0 0 auto; }
+.snxe-spin{ width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.2); border-top-color:#5865f2; animation:snxe-spin .7s linear infinite; flex:0 0 auto; }
+.snxe-foot{ margin-top:16px; display:flex; justify-content:space-between; gap:8px; }
+.snxe-btn{ border:1px solid rgba(255,255,255,.06); border-radius:10px; padding:10px 16px; cursor:pointer; font-size:13px;
+  font-weight:700; color:#fff; transition:transform .12s,filter .12s; display:inline-flex; align-items:center; gap:7px; }
+.snxe-btn:hover:not(:disabled){ transform:translateY(-2px); filter:brightness(1.13); }
+.snxe-btn:disabled{ opacity:.5; cursor:not-allowed; }
+.snxe-dl{ background:linear-gradient(135deg,#5865f2,#00a8fc); box-shadow:0 5px 16px rgba(88,101,242,.4); }
+.snxe-close{ background:linear-gradient(135deg,#2a2c32,#232529); border-color:#35383f; }
+`;
 
-    const filename = `export-${channelId}-${new Date().toISOString().split("T")[0]}.html`;
-    if ((window as any).IS_DISCORD_DESKTOP) {
-        const data = new TextEncoder().encode(html);
-        const saved = await (window as any).DiscordNative.fileManager.saveWithDialog(data, filename, "text/html");
-        if (saved) Toasts.show({ id: Toasts.genId(), type: Toasts.Type.SUCCESS, message: "Export saved." });
-        else Toasts.show({ id: Toasts.genId(), type: Toasts.Type.FAILURE, message: "Export canceled." });
-    } else {
-        const blob = new Blob([html], { type: "text/html" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(url);
-        Toasts.show({ id: Toasts.genId(), type: Toasts.Type.SUCCESS, message: "Export downloaded." });
-    }
+function ExportModal({ rootProps, channelId }: { rootProps: any; channelId: string; }) {
+    const ch = ChannelStore.getChannel(channelId);
+    const title = ch?.name || "DM";
+    const [status, setStatus] = useState("Hazir");
+    const [state, setState] = useState<"idle" | "busy" | "ok" | "err">("idle");
+    const [imgs, setImgs] = useState(settings.store.includeImages);
+
+    const run = async () => {
+        if (state === "busy") return;
+        setState("busy");
+        try {
+            setStatus("Mesajlar cekiliyor...");
+            const messages = await fetchAllMessages(channelId, n => setStatus(`Cekiliyor... ${n} mesaj`));
+            if (!messages.length) { setStatus("Mesaj bulunamadi (yetki yok ya da bos kanal)."); setState("err"); return; }
+            setStatus(`${messages.length} mesaj - dosya olusturuluyor...`);
+            const html = renderHtml(channelId, messages as any, imgs);
+            const filename = `export-${channelId}-${new Date().toISOString().split("T")[0]}.html`;
+            saveFile(new File([html], filename, { type: "text/html" }));
+            setStatus(`Indirildi! ${messages.length} mesaj -> ${filename}`);
+            setState("ok");
+        } catch (e: any) {
+            logger.error("export hatasi", e);
+            setStatus("HATA: " + (e?.message ?? String(e)));
+            setState("err");
+        }
+    };
+
+    const dotColor = state === "ok" ? "#2dc770" : state === "err" ? "#f23f43" : "#f0a92b";
+
+    return (
+        <Modal {...rootProps} title="Sohbet Disa Aktar">
+            <div className="snxe">
+                <style dangerouslySetInnerHTML={{ __html: CSS }} />
+                <div className="snxe-hero">
+                    <div className="snxe-badge">📥</div>
+                    <div style={{ minWidth: 0 }}>
+                        <div className="snxe-title">Sohbet Disa Aktar</div>
+                        <div className="snxe-sub">{title} - tum mesajlar HTML olarak</div>
+                    </div>
+                </div>
+                <div className="snxe-accent" />
+
+                <label className="snxe-chk">
+                    <input type="checkbox" checked={imgs} onChange={(e: any) => { setImgs(e.target.checked); settings.store.includeImages = e.target.checked; }} />
+                    Resimleri dahil et
+                </label>
+
+                <div className="snxe-status">
+                    {state === "busy" ? <span className="snxe-spin" /> : <span className="snxe-dot" style={{ background: dotColor }} />}
+                    <span>{status}</span>
+                </div>
+
+                <div className="snxe-foot">
+                    <button disabled={state === "busy"} className="snxe-btn snxe-dl" onClick={run}>
+                        {state === "busy" ? "Calisiyor..." : "📥 HTML indir"}
+                    </button>
+                    <button className="snxe-btn snxe-close" onClick={rootProps.onClose}>Kapat</button>
+                </div>
+            </div>
+        </Modal>
+    );
 }
+
+const ExporterIcon = ({ height = 20, width = 20, color, className }: any) => (
+    <svg xmlns="http://www.w3.org/2000/svg" width={width} height={height} viewBox="0 0 24 24" className={className}>
+        <path fill={color ?? "currentColor"} d="M12 16l-4-4h3V4h2v8h3l-4 4Zm-8 2h16v2H4v-2Z" />
+    </svg>
+);
+const ExporterIconComponent: any = ({ height = 20, width = 20, className }: any) => <ExporterIcon height={height} width={width} className={className} />;
+
+const ExporterButton: ChatBarButtonFactory = ({ channel, isMainChat }) => {
+    if (!isMainChat || !channel?.id) return null;
+    return (
+        <ChatBarButton
+            tooltip="Exporter (sohbeti HTML disa aktar)"
+            onClick={() => openModal(props => <ExportModal rootProps={props} channelId={channel.id} />, { modalKey: "snx-exporter" })}
+            buttonProps={{ "aria-haspopup": "dialog" }}
+        >
+            <ExporterIcon />
+        </ChatBarButton>
+    );
+};
 
 export default definePlugin({
     name: "Exporter",
-    description: "Right-click DM/Group -> Export full chat as HTML with unlimited pagination.",
-    authors: [Devs.feelslove],
+    description: "Yazi kutusundaki indirme ikonuna bas -> acilan pencereden kanalin/DM'in TUM mesajlarini HTML olarak indir (resimler dahil). Durum ekranda gorunur.",
+    authors: [{ name: "Ravse", id: 1566387153401942076n }, { name: "North", id: 376097269797093377n }],
+    dependencies: ["ChatInputButtonAPI"],
     settings,
-    renderChatBarButton: ({ channel, isMainChat }) => {
-        if (!isMainChat || !channel?.id) return null;
-        return (
-            <ChatBarButton
-                tooltip="Exporter"
-                onClick={() => exportChannel(channel.id)}
-                onContextMenu={e =>
-                    ContextMenuApi.openContextMenu(e, () => (
-                        <Menu.Menu navId="pc-exporter-menu" onClose={ContextMenuApi.closeContextMenu} aria-label="Exporter">
-                            <Menu.MenuCheckboxItem
-                                id="pc-exporter-include-images"
-                                label="Include images"
-                                checked={settings.store.includeImages}
-                                action={() => settings.store.includeImages = !settings.store.includeImages}
-                            />
-                            <Menu.MenuSeparator />
-                            <Menu.MenuItem id="pc-exporter-run" label="Export chat" action={() => exportChannel(channel.id)} />
-                        </Menu.Menu>
-                    ))
-                }
-            >
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24">
-                    <path fill="currentColor" d="M12 16l-4-4h3V4h2v8h3l-4 4Zm-8 2h16v2H4v-2Z" />
-                </svg>
-            </ChatBarButton>
-        );
-    }
+    chatBarButton: { icon: ExporterIconComponent, render: ExporterButton }
 });
