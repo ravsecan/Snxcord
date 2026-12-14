@@ -2,11 +2,12 @@
  * Snxcord, a Discord client mod
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * SnxAntiDisconnect — sesli kanaldan atildiginda (disconnect) aninda geri baglanir.
+ * AntiDisconnect — sesli kanaldan ATILDIGINDA (kick) aninda geri baglanir.
  * - HERKESE ACIK: kimde aciksa onun KENDI hesabi icin calisir.
- * - Elle ayrilmayi VE oda degistirmeyi engellemez: sen bir kanala tiklarsan
- *   (giris/gecis/cikis) bu senin istegin sayilir, geri cekilmezsin.
- * - Sadece BASKASI seni atinca geri baglanir; kac kere atilirsan atil devam eder.
+ * - Elle ayrilmayi, oda degistirmeyi, kapat/hang-up butonunu ENGELLEMEZ.
+ *   Kullanicinin kendi istegini VOICE_CHANNEL_SELECT flux olayindan yakalar;
+ *   hangi butondan/tustan yapilirsa yapilsin dogru calisir.
+ * - Sadece BASKASI seni atinca (kick) geri baglanir; kac kere atilirsan atil devam eder.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -16,15 +17,17 @@ import { VoiceState } from "@vencord/discord-types";
 import { findByPropsLazy } from "@webpack";
 import { SelectedChannelStore, Toasts, UserStore } from "@webpack/common";
 
-const logger = new Logger("SnxAntiDisconnect");
+const logger = new Logger("AntiDisconnect");
 
 const VoiceActions: any = findByPropsLazy("selectVoiceChannel");
 
 let myLastChannelId: string | null = null;
-let lastLocalAction = 0;        // kullanicinin KENDI ses islemi (giris/gecis/cikis) zamani
-let lastRejoinAt = 0;           // ayni atilmanin cift olayini saymamak icin
-let rejoinTimes: number[] = []; // hiz siniri penceresi
-let throttleScheduled = false;  // mola zamanlayicisi acik mi
+let lastUserIntent = 0;          // kullanicinin KENDI ses islemi (giris/gecis/cikis) zamani
+let userLeftIntentionally = false; // elle ayrildi/kapat butonuna basti mi
+let lastRejoinAt = 0;            // ayni atilmanin cift olayini saymamak icin
+let rejoinTimes: number[] = [];  // hiz siniri penceresi
+let throttleScheduled = false;   // mola zamanlayicisi acik mi
+let selfRejoining = false;       // su an BIZ geri mi baglaniyoruz (kendi islemimizi saymamak icin)
 let origSelect: any = null;
 let hooked = false;
 
@@ -48,7 +51,7 @@ const settings = definePluginSettings({
 
 function toast(msg: string, type: number) {
     try {
-        Toasts.show({ message: "SnxAD: " + msg, id: Toasts.genId(), type });
+        Toasts.show({ message: "AntiDisconnect: " + msg, id: Toasts.genId(), type });
     } catch { /* yok say */ }
 }
 
@@ -60,13 +63,30 @@ function currentVoiceChannel(): string | null {
     try { return SelectedChannelStore.getVoiceChannelId?.() ?? null; } catch { return null; }
 }
 
+// Kullanicinin KENDI ses secimi (giris/gecis/cikis). Kendi geri-baglanmamiz sayilmaz.
+function markUserSelect(channelId: string | null) {
+    if (selfRejoining) return; // bizim geri baglanmamizdan gelen olayi sayma
+    lastUserIntent = Date.now();
+    if (channelId) {
+        myLastChannelId = channelId;   // giris / gecis -> yeni kanali takip et
+        userLeftIntentionally = false;
+    } else {
+        myLastChannelId = null;        // elle cikis / kapat butonu
+        userLeftIntentionally = true;
+    }
+}
+
 function doRejoin(target: string) {
+    selfRejoining = true;
     try {
-        // orijinal (hook'suz) fonksiyonu kullan ki 'elle islem' bayragi tetiklenmesin
+        // orijinal (hook'suz) fonksiyonu kullan
         (origSelect ?? VoiceActions.selectVoiceChannel).call(VoiceActions, target);
     } catch (e) {
         logger.error("geri baglanamadi", e);
         if (settings.store.debug) toast("geri baglanma HATASI", Toasts.Type.FAILURE);
+    } finally {
+        // bu islemden dogan VOICE_CHANNEL_SELECT olaylari gelene kadar bastirmayi acik tut
+        setTimeout(() => { selfRejoining = false; }, 600);
     }
 }
 
@@ -82,7 +102,7 @@ function attemptRejoin(target: string) {
             throttleScheduled = true;
             setTimeout(() => {
                 throttleScheduled = false;
-                if (myLastChannelId === target && currentVoiceChannel() !== target) {
+                if (!userLeftIntentionally && myLastChannelId === target && currentVoiceChannel() !== target) {
                     attemptRejoin(target);
                 }
             }, 2500);
@@ -97,7 +117,7 @@ function attemptRejoin(target: string) {
     setTimeout(() => doRejoin(target), 350);
     // dogrula, hala disardaysam 1 kez daha dene
     setTimeout(() => {
-        if (myLastChannelId === target && currentVoiceChannel() !== target) {
+        if (!userLeftIntentionally && myLastChannelId === target && currentVoiceChannel() !== target) {
             if (settings.store.debug) toast("tekrar deneniyor", Toasts.Type.MESSAGE);
             doRejoin(target);
         }
@@ -106,22 +126,24 @@ function attemptRejoin(target: string) {
 
 export default definePlugin({
     name: "AntiDisconnect",
-    description: "Herkese acik: biri seni sesten atinca kac kere atilirsan atil aninda geri baglanir (kendi hesabin icin calisir). Elle ayrilmayi ve oda degistirmeyi engellemez.",
+    description: "Herkese acik: biri seni sesten atinca (kick) kac kere atilirsan atil aninda geri baglanir. Elle ayrilmayi, oda degistirmeyi ve kapat butonunu ENGELLEMEZ.",
     authors: [{ name: "North", id: 376097269797093377n }],
     tags: ["Voice", "Utility"],
     settings,
 
     start() {
         myLastChannelId = currentVoiceChannel();
+        userLeftIntentionally = false;
         rejoinTimes = [];
         throttleScheduled = false;
+        selfRejoining = false;
+        // Ek guvenlik: selectVoiceChannel'i de izle (flux yakalamazsa yedek)
         try {
             const mod = VoiceActions;
             if (mod && !mod.__snxADHook) {
                 origSelect = mod.selectVoiceChannel;
                 mod.selectVoiceChannel = function (id: any) {
-                    // HER ses islemi (giris/gecis/cikis) = benim istegim
-                    lastLocalAction = Date.now();
+                    markUserSelect(id ?? null);
                     return origSelect.apply(this, arguments as any);
                 };
                 mod.__snxADHook = true;
@@ -143,11 +165,25 @@ export default definePlugin({
         hooked = false;
         origSelect = null;
         myLastChannelId = null;
+        userLeftIntentionally = false;
         rejoinTimes = [];
         throttleScheduled = false;
+        selfRejoining = false;
     },
 
     flux: {
+        // Kullanici bir kanala girdi / gecti / ayrildi (kapat butonu dahil) -> KENDI istegi
+        VOICE_CHANNEL_SELECT({ channelId }: { channelId: string | null; }) {
+            try {
+                markUserSelect(channelId ?? null);
+                if (settings.store.debug) {
+                    toast(channelId ? "sen sectin: " + channelId : "sen ayrildin", Toasts.Type.MESSAGE);
+                }
+            } catch (e) {
+                logger.error("select flux hatasi", e);
+            }
+        },
+
         VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) {
             try {
                 const me = myId();
@@ -161,22 +197,30 @@ export default definePlugin({
                     // hala bir kanaldayim -> takip et
                     if (ch) {
                         myLastChannelId = ch;
+                        userLeftIntentionally = false;
                         continue;
                     }
 
                     // sesten dustum
+
+                    // elle ayrildiysam / kapat butonuna bastiysam -> dokunma
+                    if (userLeftIntentionally) {
+                        if (settings.store.debug) toast("elle ayrildin, atlandi", Toasts.Type.MESSAGE);
+                        continue;
+                    }
+
                     if (!myLastChannelId) continue;
 
-                    // kendim mi yaptim? (giris/gecis/cikis son 1 sn icinde)
-                    if (Date.now() - lastLocalAction < 1000) {
+                    // yedek: son 1.5sn icinde kendi islemin varsa -> dokunma
+                    if (Date.now() - lastUserIntent < 1500) {
                         if (settings.store.debug) toast("kendi islemin, atlandi", Toasts.Type.MESSAGE);
-                        myLastChannelId = null;
                         continue;
                     }
 
                     // ayni atilmanin ikinci olayi mi? (debounce)
                     if (Date.now() - lastRejoinAt < 300) continue;
 
+                    // => KICK: geri baglan
                     attemptRejoin(myLastChannelId);
                 }
             } catch (e) {
